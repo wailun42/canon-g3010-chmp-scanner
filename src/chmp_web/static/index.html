@@ -1,0 +1,2563 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Scanner</title>
+<link rel="preload" href="/static/fonts/barlow-condensed-600.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face {
+    font-family: "Barlow Condensed";
+    font-weight: 500;
+    font-display: swap;
+    src: url("/static/fonts/barlow-condensed-500.woff2") format("woff2");
+  }
+
+  @font-face {
+    font-family: "Barlow Condensed";
+    font-weight: 600;
+    font-display: swap;
+    src: url("/static/fonts/barlow-condensed-600.woff2") format("woff2");
+  }
+
+  /* Light table: luminous ground, three inks, one grease-pencil red. */
+  :root {
+    --ground: #F4F6F7;
+    --ink: #1B1A19;
+    --edge: #3A3835;
+    --muted: #57554F;
+    --hair: #D3D8DB;
+    --paper: #FFFFFF;
+    --on-edge: #F4F6F7;
+    --frame-blank: #FAFBFB;
+    --table: #FBFCFC;
+    --red: #D23A2C;
+    --red-text: #C5352A;
+    --controls-height: 188px;
+    --ui: system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --num: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+    --radius: 6px;
+    --gutter: 16px;
+    --ease-out: cubic-bezier(.16, 1, .3, 1);
+    color-scheme: light;
+  }
+
+  /* The light table switched off: graphite ground, frames lit. */
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #141516;
+      --ink: #ECEDEE;
+      --edge: #D5D8DA;
+      --muted: #A7ABAF;
+      --hair: #2D3033;
+      --paper: #FFFFFF;
+      --on-edge: #141516;
+      --frame-blank: #1D1F21;
+      --table: #141516;
+      --red: #FF6A5A;
+      --red-text: #FF6A5A;
+      color-scheme: dark;
+    }
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background: var(--ground);
+    color: var(--ink);
+    font: 400 15px/1.45 var(--ui);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection { background: var(--ink); color: var(--ground); }
+
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+  button, input { font: inherit; color: inherit; }
+
+  [hidden] { display: none !important; }
+
+  .num {
+    font-family: var(--num);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .02em;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* ---------- layout ---------- */
+
+  .app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "bar" "stage" "result" "sheet" "controls";
+    max-width: 1180px;
+    min-height: 100dvh;
+    margin: 0 auto;
+  }
+
+  .bar { grid-area: bar; }
+  .stage { grid-area: stage; }
+  .result { grid-area: result; }
+  .sheet { grid-area: sheet; }
+  .controls { grid-area: controls; }
+
+  @media (min-width: 900px) {
+    .app {
+      grid-template-columns: minmax(0, 1fr) 400px;
+      grid-template-rows: auto auto auto 1fr;
+      grid-template-areas: "bar bar" "stage result" "stage controls" "stage sheet";
+      column-gap: 56px;
+      padding: 0 32px 32px;
+    }
+  }
+
+  /* ---------- header ---------- */
+
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 56px;
+    padding: env(safe-area-inset-top) var(--gutter) 0;
+  }
+
+  .bar h1 {
+    flex: none;
+    margin: 0;
+    font: 600 20px/24px var(--ui);
+    letter-spacing: -.01em;
+  }
+
+  /* The printer status is a button: it opens the printer panel. */
+  .printer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    font-size: 13px;
+    line-height: 16px;
+    color: var(--muted);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .printer:hover { color: var(--ink); }
+
+  .printer__dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  .printer__text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-decoration: underline;
+    text-decoration-color: var(--hair);
+    text-underline-offset: 4px;
+  }
+
+  .printer:hover .printer__text { text-decoration-color: currentColor; }
+
+  .printer__chevron {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+
+  .printer[data-state="running"] .printer__dot,
+  .printer[data-state="searching"] .printer__dot {
+    background: transparent;
+    border: 1.5px dashed var(--ink);
+  }
+
+  .printer[data-state="offline"] .printer__dot {
+    background: transparent;
+    border: 1.5px solid var(--muted);
+  }
+
+  .printer[data-state="error"] .printer__dot { background: var(--red); }
+
+  /* ---------- the frame on the light table ---------- */
+
+  /* The lit field of the table: a touch brighter than the room around it. */
+  .stage {
+    display: grid;
+    place-items: center;
+    padding: 8px var(--gutter) 4px;
+    background: var(--table);
+  }
+
+  /* Space the frame may use on a phone: what is left after the header, the
+     frame chrome, the result block and the sticky controls, so Compartilhar and
+     Baixar stay above the controls even on short screens. */
+  .frame {
+    --chrome-around-frame: 306px;
+    --frame-width: min(64vw, 260px, max(120px, calc((100dvh - var(--chrome-around-frame) - var(--controls-height)) / 1.414)));
+    position: relative;
+    width: var(--frame-width);
+    margin: 18px 0;
+    scroll-margin-top: 28px;
+  }
+
+  @media (min-width: 900px) {
+    .stage { position: sticky; top: 0; align-self: start; min-height: calc(100dvh - 56px); background: none; }
+    .frame { --frame-width: min(34vw, calc((100dvh - 200px) / 1.414), 460px); }
+  }
+
+  .frame__edge {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 24px;
+    padding: 0 8px;
+    background: var(--edge);
+    color: var(--on-edge);
+    font-size: 15px;
+  }
+
+  .frame__edge-meta {
+    font-weight: 500;
+    font-size: 13px;
+    letter-spacing: .06em;
+  }
+
+  .frame__body {
+    position: relative;
+    display: grid;
+    aspect-ratio: 210 / 297;
+    overflow: hidden;
+    grid-template-rows: minmax(0, 1fr);
+    background: var(--paper);
+    border: 4px solid var(--edge);
+    border-top: 0;
+    color: #1B1A19;
+  }
+
+  /* State by line form: dashed while exposing, solid once printed. */
+  .frame[data-state="running"] .frame__body,
+  .frame[data-state="error"] .frame__body,
+  .frame[data-state="empty"] .frame__body {
+    border: 2px dashed var(--edge);
+    border-top: 0;
+    background: var(--frame-blank);
+    color: var(--ink);
+  }
+
+  .frame__image-link { display: block; }
+
+  .frame__image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: var(--paper);
+  }
+
+  .frame__message {
+    align-self: center;
+    display: grid;
+    gap: 8px;
+    max-height: 100%;
+    padding: 20px;
+    overflow-y: auto;
+    text-align: center;
+  }
+
+  .frame__hints {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--muted);
+  }
+
+  .frame__message h2 {
+    margin: 0;
+    font: 600 17px/22px var(--ui);
+  }
+
+  .frame__message p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 20px;
+    color: var(--muted);
+  }
+
+  .frame__message svg {
+    justify-self: center;
+    width: 28px;
+    height: 28px;
+  }
+
+  .frame__message .button { justify-self: center; margin-top: 8px; padding: 0 20px; }
+
+  .frame__bytes {
+    font-size: 22px;
+    color: var(--ink);
+  }
+
+  /* The page as the printer reads it: a baseline JPEG drawn top to bottom while it arrives. */
+  .frame__live {
+    position: absolute;
+    inset: 0;
+    background: var(--paper);
+  }
+
+  .frame__live img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    object-position: top;
+  }
+
+  .frame[data-live] #frame-progress {
+    position: relative;
+    z-index: 1;
+    align-self: end;
+    gap: 0;
+    padding: 8px 12px;
+    background: color-mix(in srgb, var(--ground) 92%, transparent);
+    border-top: 1px solid var(--hair);
+  }
+
+  .frame[data-live] #frame-progress h2 { font-size: 15px; line-height: 20px; }
+
+  .frame[data-live] #progress-detail { display: none; }
+
+  .frame[data-live] .frame__bytes { font-size: 15px; }
+
+  /* The scan head: a single line sweeping the frame while the printer scans. */
+  .scan-head {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    background: var(--ink);
+    opacity: .55;
+    animation: sweep 2.6s ease-in-out infinite alternate;
+  }
+
+  @keyframes sweep {
+    from { transform: translateY(0); }
+    to { transform: translateY(calc(var(--frame-width) * 1.414 - 6px)); }
+  }
+
+  /* The grease-pencil circle around the newest frame. */
+  .frame__circle {
+    position: absolute;
+    inset: -14px -16px -16px -14px;
+    width: calc(100% + 30px);
+    height: calc(100% + 30px);
+    overflow: visible;
+    pointer-events: none;
+    fill: none;
+    stroke: var(--red);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .frame__circle path { vector-effect: non-scaling-stroke; }
+
+  .frame__circle.is-drawing path {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: draw-circle .9s var(--ease-out) .15s forwards;
+  }
+
+  @keyframes draw-circle { to { stroke-dashoffset: 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scan-head { animation: none; top: 50%; }
+    .frame__circle.is-drawing path { animation: none; stroke-dashoffset: 0; }
+  }
+
+  /* Second, lighter pass of the grease pencil: overlaps the first unevenly. */
+  .frame__circle .second-pass {
+    stroke-width: 1.2;
+    opacity: .7;
+  }
+
+  .frame__circle.is-drawing .second-pass { animation-delay: .55s; }
+
+  /* ---------- result ---------- */
+
+  .result {
+    padding: 4px var(--gutter) 0;
+  }
+
+  .result__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .result__title {
+    margin: 0;
+    font-size: 40px;
+    line-height: 44px;
+  }
+
+  .result__title:focus { outline: none; }
+
+  .result__title:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+
+  .saved {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .saved svg { width: 16px; height: 16px; }
+
+  .result__meta {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  .result__more {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    margin-top: 4px;
+  }
+
+  .share-hint {
+    margin: 8px 0 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--muted);
+  }
+
+  /* ---------- buttons ---------- */
+
+  .button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 16px;
+    border: 1.5px solid var(--ink);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--ink);
+    font: 600 15px/20px var(--ui);
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color .15s var(--ease-out), color .15s var(--ease-out);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+
+  .button--primary {
+    background: var(--ink);
+    color: var(--ground);
+  }
+
+  .button--primary:hover { background: color-mix(in srgb, var(--ink) 86%, var(--ground)); }
+
+  .button:disabled,
+  .button[aria-disabled="true"] {
+    cursor: not-allowed;
+    border-color: var(--hair);
+    background: var(--hair);
+    color: var(--muted);
+  }
+
+  .button svg, .link svg {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+
+  .link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: 500 14px/20px var(--ui);
+    text-decoration: underline;
+    text-decoration-color: var(--hair);
+    text-underline-offset: 4px;
+    cursor: pointer;
+  }
+
+  .link:hover { text-decoration-color: currentColor; }
+
+  .link--danger { color: var(--red-text); text-decoration-color: color-mix(in srgb, var(--red-text) 35%, transparent); }
+
+  .icon {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  /* ---------- contact sheet (history) ---------- */
+
+  .sheet {
+    margin-top: 20px;
+    padding: 0 0 20px;
+    border-top: 1px solid var(--hair);
+  }
+
+  .sheet__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    margin: 0 var(--gutter);
+  }
+
+  .sheet__title {
+    margin: 0;
+    font: 600 12px/16px var(--ui);
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* "N selecionados · Selecionar todos", shown only while choosing scans. */
+  .select-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 var(--gutter);
+    color: var(--muted);
+  }
+
+  .select-line__count {
+    margin: 0;
+    color: var(--ink);
+  }
+
+  .select-line__count .num { font-size: 17px; }
+
+  .sheet__empty {
+    margin: 0 var(--gutter);
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .strip {
+    display: flex;
+    gap: 12px;
+    margin: 0;
+    padding: 4px var(--gutter) 8px;
+    list-style: none;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    scrollbar-color: var(--hair) transparent;
+  }
+
+  @media (min-width: 900px) {
+    .sheet { margin: 28px var(--gutter) 0; }
+    .sheet__head, .select-line, .sheet__empty { margin-inline: 0; }
+    .strip {
+      padding-inline: 0;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      overflow: visible;
+    }
+  }
+
+  .strip__item { flex: none; scroll-snap-align: start; }
+
+  .contact {
+    display: grid;
+    gap: 6px;
+    width: 76px;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  @media (min-width: 900px) { .contact { width: 100%; } }
+
+  .contact__frame {
+    position: relative;
+    display: block;
+    border: 3px solid var(--edge);
+    border-top-width: 0;
+    background: var(--edge);
+  }
+
+  .contact__edge {
+    display: block;
+    height: 16px;
+    padding: 0 3px;
+    color: var(--on-edge);
+    font-size: 13px;
+    line-height: 16px;
+  }
+
+  .contact__image {
+    display: block;
+    width: 100%;
+    aspect-ratio: 210 / 297;
+    object-fit: cover;
+    object-position: top;
+    background: var(--paper);
+  }
+
+  .contact__when {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+  }
+
+  .contact[aria-current="true"] .contact__frame { outline: 2px solid var(--ink); outline-offset: 3px; }
+
+  /* Selection mode: a small square in the frame's corner, ticked when chosen. */
+  .contact__check {
+    position: absolute;
+    top: 20px;
+    right: 4px;
+    display: none;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1.5px solid var(--edge);
+    border-radius: 3px;
+    background: var(--ground);
+    color: var(--ink);
+  }
+
+  .contact__check svg {
+    width: 14px;
+    height: 14px;
+    stroke-width: 2.5;
+    visibility: hidden;
+  }
+
+  .contact[aria-pressed] .contact__check { display: grid; }
+
+  .contact[aria-pressed="true"] .contact__check svg { visibility: visible; }
+
+  .contact[aria-pressed="true"] .contact__frame { outline: 2px solid var(--ink); outline-offset: 0; }
+
+  /* ---------- controls: the thumb zone ---------- */
+
+  .controls {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: grid;
+    gap: 8px;
+    padding: 12px var(--gutter) calc(16px + env(safe-area-inset-bottom));
+    background: var(--ground);
+    border-top: 1px solid var(--hair);
+  }
+
+  @media (min-width: 900px) {
+    .controls {
+      position: static;
+      margin-top: 28px;
+      padding: 0 var(--gutter);
+      border-top: 0;
+    }
+  }
+
+  .segmented {
+    display: flex;
+    gap: 3px;
+    min-width: 0;
+    margin: 0;
+    padding: 3px;
+    border: 1.5px solid var(--edge);
+    border-radius: var(--radius);
+  }
+
+  .segmented label { position: relative; flex: 1 1 0; min-width: 0; }
+
+  .segmented input {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .segmented span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 46px;
+    padding: 4px 6px;
+    border-radius: 3px;
+    text-align: center;
+    font: 600 14px/18px var(--ui);
+  }
+
+  .segmented small {
+    font: 400 12px/16px var(--ui);
+    color: var(--muted);
+  }
+
+  .segmented input:checked + span { background: var(--ink); color: var(--ground); }
+
+  .segmented input:checked + span small { color: color-mix(in srgb, var(--ground) 72%, var(--ink)); }
+
+  .segmented input:focus-visible + span { outline: 2px solid var(--ink); outline-offset: -5px; }
+
+  .segmented input:checked:focus-visible + span { outline-color: var(--ground); }
+
+  .segmented:disabled { opacity: .5; }
+
+  .segmented:disabled input { cursor: not-allowed; }
+
+  .controls__hint {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .controls__row {
+    display: grid;
+    grid-template-columns: minmax(0, 11fr) minmax(0, 12fr);
+    gap: 8px;
+  }
+
+  .controls__row .button { min-height: 52px; font-size: 16px; }
+
+  .controls__notice {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--red-text);
+  }
+
+  /* Selection mode: this bar takes the place of the scan controls. */
+  .select-bar__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .select-bar__row .button { min-height: 52px; font-size: 16px; }
+
+  /* ---------- undo bar ---------- */
+
+  .undo {
+    position: fixed;
+    left: 50%;
+    bottom: calc(var(--controls-height) + 12px);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: min(calc(100% - 2 * var(--gutter)), 420px);
+    min-height: 48px;
+    padding: 0 8px 0 16px;
+    border-radius: var(--radius);
+    background: var(--ink);
+    color: var(--ground);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
+    transform: translateX(-50%);
+  }
+
+  @media (min-width: 900px) { .undo { bottom: 32px; } }
+
+  .undo p { flex: 1; margin: 0; font-size: 14px; }
+
+  .undo .link { color: var(--ground); text-decoration-color: color-mix(in srgb, var(--ground) 45%, transparent); padding: 0 8px; }
+
+  /* ---------- printer panel ---------- */
+
+  /* A flat sheet: rises from the bottom on phones, drops under the status
+     button on desktop. No card look: hairlines and space only. */
+  .panel {
+    padding: 0;
+    border: 0;
+    background: var(--ground);
+    color: var(--ink);
+  }
+
+  .panel::backdrop { background: rgba(0, 0, 0, .4); }
+
+  .panel[open] {
+    display: block;
+    position: fixed;
+    inset: auto 0 0 0;
+    width: 100%;
+    max-width: none;
+    max-height: min(86dvh, 640px);
+    margin: 0;
+    overflow-y: auto;
+    border-top: 1.5px solid var(--edge);
+    border-radius: var(--radius) var(--radius) 0 0;
+    animation: sheet-up .22s var(--ease-out);
+  }
+
+  @keyframes sheet-up {
+    from { opacity: 0; transform: translateY(24px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  @media (min-width: 900px) {
+    .panel::backdrop { background: transparent; }
+
+    .panel[open] {
+      inset: var(--panel-top, 56px) var(--panel-right, 32px) auto auto;
+      width: 380px;
+      max-height: calc(100dvh - var(--panel-top, 56px) - 16px);
+      border: 1.5px solid var(--edge);
+      border-radius: var(--radius);
+      animation: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .panel[open] { animation: none; }
+  }
+
+  .panel__body {
+    display: grid;
+    gap: 12px;
+    padding: 8px var(--gutter) calc(16px + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 900px) {
+    .panel__body { padding-bottom: 16px; }
+  }
+
+  .panel__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 48px;
+  }
+
+  .panel__title {
+    margin: 0;
+    font: 600 20px/24px var(--ui);
+    letter-spacing: -.01em;
+  }
+
+  .icon-button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -12px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .icon-button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+
+  .icon-button svg { width: 20px; height: 20px; }
+
+  .panel__controls { display: grid; gap: 12px; }
+
+  .panel__pinned { display: grid; gap: 4px; }
+
+  .panel__pinned p { margin: 0; color: var(--muted); }
+
+  .panel__pinned .panel__host {
+    color: var(--ink);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .panel__status {
+    margin: 0;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--muted);
+  }
+
+  .printer-list {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .printer-option {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+    min-height: 56px;
+    padding: 10px 0;
+    border-top: 1px solid var(--hair);
+    cursor: pointer;
+  }
+
+  .printer-option:last-of-type { border-bottom: 1px solid var(--hair); }
+
+  .printer-option input {
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    margin: 1px 0 0;
+    border: 1.5px solid var(--edge);
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .printer-option input:checked { background: radial-gradient(circle, var(--ink) 0 5px, transparent 5.5px); }
+
+  .printer-option input:disabled { cursor: not-allowed; opacity: .5; }
+
+  .printer-option__name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+
+  .printer-option__details {
+    display: block;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .add-ip {
+    display: grid;
+    gap: 6px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hair);
+  }
+
+  .add-ip label { font: 600 14px/20px var(--ui); }
+
+  .add-ip__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+
+  .text-field {
+    min-width: 0;
+    min-height: 48px;
+    padding: 0 12px;
+    border: 1.5px solid var(--edge);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--ink);
+    font-size: 16px;
+  }
+
+  .text-field::placeholder { color: var(--muted); }
+
+  .text-field:disabled { border-color: var(--hair); color: var(--muted); cursor: not-allowed; }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="bar">
+    <h1>Scanner</h1>
+    <button class="printer" id="printer" type="button" data-state="idle" aria-haspopup="dialog" aria-expanded="false" aria-controls="printer-panel">
+      <span class="printer__dot" aria-hidden="true"></span>
+      <span class="printer__text" id="printer-text">Impressora</span>
+      <svg class="icon printer__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+  </header>
+
+  <section class="stage" aria-label="Documento atual">
+    <figure class="frame" id="frame" data-state="empty">
+      <figcaption class="frame__edge num">
+        <span id="frame-number">Nº 1</span>
+        <span class="frame__edge-meta" id="frame-meta">A4</span>
+      </figcaption>
+
+      <div class="frame__body">
+        <a class="frame__image-link" id="frame-link" target="_blank" rel="noopener" hidden></a>
+
+        <div class="frame__message" id="frame-empty">
+          <h2>Pronto para escanear</h2>
+          <p>Coloque o documento no vidro da impressora, com o lado escrito para baixo, e toque em Escanear.</p>
+        </div>
+
+        <div class="frame__message" id="frame-no-printer" hidden>
+          <h2>Nenhuma impressora encontrada</h2>
+          <ul class="frame__hints">
+            <li>Impressora ligada</li>
+            <li>Mesma rede Wi-Fi</li>
+            <li>No Mac: Ajustes do Sistema → Privacidade e Segurança → Rede local</li>
+          </ul>
+          <button class="button" type="button" data-open-printer-panel>Adicionar por IP</button>
+        </div>
+
+        <div class="frame__message" id="frame-choose" hidden>
+          <h2>Escolha a impressora</h2>
+          <p>Encontramos mais de uma na rede.</p>
+          <button class="button" type="button" data-open-printer-panel>Escolher impressora</button>
+        </div>
+
+        <div class="frame__live" id="frame-live" hidden></div>
+
+        <div class="frame__message" id="frame-progress" hidden>
+          <h2 id="progress-stage">Conectando à impressora…</h2>
+          <p id="progress-detail"></p>
+          <span class="frame__bytes num" id="progress-bytes" hidden></span>
+          <span class="visually-hidden" role="progressbar" id="progressbar" aria-label="Progresso do scan" aria-valuetext="Conectando"></span>
+        </div>
+        <span class="scan-head" id="scan-head" aria-hidden="true" hidden></span>
+
+        <div class="frame__message" id="frame-error" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.5 20h19L12 4Z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>
+          <h2 id="error-title"></h2>
+          <p id="error-hint"></p>
+          <button class="button" type="button" id="retry-button">Tentar de novo</button>
+        </div>
+      </div>
+
+      <svg class="frame__circle" id="frame-circle" viewBox="8 7 266 385" preserveAspectRatio="none" aria-hidden="true" hidden>
+        <path pathLength="1" d="M40 9 C100 6 190 7 250 9 C271 11 273 28 272 62 C274 150 270 262 272 338 C272 372 262 387 236 387 C160 391 90 388 44 387 C14 386 8 372 9 340 C7 250 10 130 8 52 C8 24 16 9 60 8 C92 7 130 6 168 9"/>
+        <path class="second-pass" pathLength="1" d="M226 6 C252 7 268 12 271 40 C275 140 270 250 273 330 C274 370 266 389 222 390 C150 393 84 391 36 389 C13 388 10 368 11 322 C9 228 12 118 10 46 C10 22 22 12 58 11 C110 9 160 9 205 11"/>
+      </svg>
+    </figure>
+  </section>
+
+  <section class="result" id="result" aria-labelledby="result-title" hidden>
+    <div class="result__head">
+      <h2 class="result__title num" id="result-title" tabindex="-1">Nº 14</h2>
+      <p class="saved">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        Salvo no histórico
+      </p>
+    </div>
+    <p class="result__meta" id="result-meta"></p>
+
+    <div class="actions">
+      <button class="button" type="button" id="share-button">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+        Compartilhar
+      </button>
+      <a class="button" id="download-link" href="#">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 11l4 4 4-4M5 21h14"/></svg>
+        Baixar
+      </a>
+    </div>
+    <p class="share-hint" id="share-hint" hidden>Abrimos a imagem em outra aba. Para enviar, toque e segure a imagem e escolha Compartilhar.</p>
+
+    <div class="result__more">
+      <a class="link" id="open-link" target="_blank" rel="noopener">Ver em tamanho real</a>
+      <button class="link link--danger" type="button" id="delete-button">Apagar</button>
+    </div>
+  </section>
+
+  <section class="sheet" aria-labelledby="sheet-title">
+    <div class="sheet__head">
+      <h2 class="sheet__title" id="sheet-title">Histórico</h2>
+      <button class="link" type="button" id="select-button" hidden>Selecionar</button>
+    </div>
+
+    <div class="select-line" id="select-line" hidden>
+      <p class="select-line__count" id="select-count" role="status"><span class="num" id="select-number">0</span> <span id="select-word">selecionados</span></p>
+      <span aria-hidden="true">·</span>
+      <button class="link" type="button" id="select-all-button">Selecionar todos</button>
+    </div>
+
+    <ol class="strip" id="strip"></ol>
+    <p class="sheet__empty" id="sheet-empty" hidden>Os scans aparecem aqui, numerados.</p>
+  </section>
+
+  <form class="controls" id="scan-form">
+    <fieldset class="segmented" id="quality">
+      <legend class="visually-hidden">Qualidade</legend>
+      <label><input type="radio" name="dpi" value="150"><span>Prévia<small>150 dpi</small></span></label>
+      <label><input type="radio" name="dpi" value="300" checked><span>Documentos<small>300 dpi</small></span></label>
+      <label><input type="radio" name="dpi" value="600"><span>Detalhes finos<small>600 dpi</small></span></label>
+    </fieldset>
+    <p class="controls__hint" id="quality-hint"></p>
+
+    <div class="controls__row">
+      <fieldset class="segmented" id="color">
+        <legend class="visually-hidden">Cor</legend>
+        <label><input type="radio" name="color" value="color" checked><span>Colorido</span></label>
+        <label><input type="radio" name="color" value="gray"><span>Cinza</span></label>
+      </fieldset>
+      <button class="button button--primary" type="submit" id="scan-button">Escanear</button>
+    </div>
+    <p class="controls__notice" id="form-notice" role="alert" hidden></p>
+  </form>
+
+  <section class="controls select-bar" id="select-bar" aria-label="Baixar scans selecionados" hidden>
+    <div class="select-bar__row">
+      <a class="button" id="download-pdf">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
+        Baixar PDF
+      </a>
+      <a class="button" id="download-zip">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l2-3h14l2 3v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M3 7h18M10 12h4"/></svg>
+        Baixar ZIP
+      </a>
+    </div>
+    <p class="controls__notice" id="select-limit" role="status" hidden>Escolha no máximo 50 scans por vez</p>
+  </section>
+</main>
+
+<dialog class="panel" id="printer-panel" aria-labelledby="panel-title">
+  <div class="panel__body">
+    <div class="panel__head">
+      <h2 class="panel__title" id="panel-title">Impressora</h2>
+      <button class="icon-button" type="button" id="panel-close" aria-label="Fechar">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div class="panel__pinned" id="panel-pinned" hidden>
+      <p class="panel__host" id="panel-host"></p>
+      <p>Definida na configuração do servidor (CHMP_PRINTER_HOST)</p>
+    </div>
+
+    <div class="panel__controls" id="panel-controls">
+      <fieldset class="printer-list" id="printer-list">
+        <legend class="visually-hidden">Impressoras encontradas</legend>
+      </fieldset>
+      <p class="panel__status" id="panel-status" role="status" hidden></p>
+      <button class="button" type="button" id="refresh-button">Procurar de novo</button>
+
+      <form class="add-ip" id="add-ip-form">
+        <label for="ip-input">Adicionar por IP</label>
+        <div class="add-ip__row">
+          <input class="text-field" id="ip-input" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="192.168.0.23">
+          <button class="button" type="submit" id="add-ip-button">Adicionar</button>
+        </div>
+      </form>
+    </div>
+
+    <p class="controls__notice" id="panel-notice" role="alert" hidden></p>
+  </div>
+</dialog>
+
+<div class="undo" id="undo" role="status" hidden>
+  <p id="undo-text"></p>
+  <button class="link" type="button" id="undo-button">Desfazer</button>
+</div>
+
+<p class="visually-hidden" aria-live="polite" id="announcer"></p>
+
+<script>
+  "use strict";
+
+  const API_SCANS = "/api/scans";
+  const API_EVENTS = "/api/scans/current/events";
+  const API_LIVE_IMAGE = "/api/scans/current/image";
+  const API_PRINTERS = "/api/printers";
+  const API_PRINTER_SELECTED = "/api/printers/selected";
+  const API_PRINTERS_REFRESH = "/api/printers/refresh";
+  const API_BUNDLE = "/api/scans/bundle";
+  const MAX_BUNDLE_SCANS = 50;
+  const BUNDLE_FORMAT_NAME = { pdf: "PDF", zip: "ZIP" };
+  const JSON_HEADERS = { "Content-Type": "application/json" };
+  const HTTP_CONFLICT = 409;
+  const NO_PRINTER_CODE = "no_printer";
+  const PRINTER_POLL_MS = 1000;
+  const PANEL_GAP_PX = 8;
+  const PANEL_EDGE_PX = 16;
+  const DELETE_UNDO_MS = 6000;
+  const BYTES_PER_MB = 1000000;
+  const MINUTE_MS = 60000;
+  const HOUR_MS = 60 * MINUTE_MS;
+  const DAY_MS = 24 * HOUR_MS;
+  const PAGE_TITLE = "Scanner";
+
+  const STATE = { idle: "idle", running: "running", done: "done", error: "error" };
+  const STAGE = { connecting: "connecting", preparing: "preparing", scanning: "scanning", receiving: "receiving" };
+
+  const STAGE_TEXT = {
+    connecting: "Conectando à impressora…",
+    preparing: "Preparando…",
+    scanning: "Digitalizando…",
+    receiving: "Recebendo a imagem…",
+  };
+
+  const QUALITY_DURATION = { 150: "cerca de 15 s", 300: "cerca de 20 s", 600: "cerca de 1 min" };
+
+  const QUALITY_HINT = {
+    150: `Para conferir rápido · ${QUALITY_DURATION[150]} · arquivo pequeno`,
+    300: `Para enviar e guardar · ${QUALITY_DURATION[300]} · ~3 MB`,
+    600: `Para ler letras miúdas · ${QUALITY_DURATION[600]} · ~10 MB`,
+  };
+
+  const QUALITY_NAME = { 150: "Prévia", 300: "Documentos", 600: "Detalhes finos" };
+  const COLOR_NAME = { color: "colorido", gray: "cinza" };
+
+  const ERROR_HINT = {
+    busy: "Ela pode estar imprimindo ou ocupada com outro pedido. Espere um pouco e tente de novo.",
+    unreachable: "Confira se a impressora está ligada e conectada à mesma rede.",
+    stopped: "A conexão caiu no meio do scan. Tente de novo; se repetir, desligue e ligue a impressora.",
+    failed: "Tente de novo. Se continuar, desligue e ligue a impressora.",
+  };
+
+  const ERROR_TITLE = {
+    busy: "Impressora ocupada",
+    unreachable: "Impressora sem resposta",
+    stopped: "O scan foi interrompido",
+    failed: "O scan não deu certo",
+  };
+
+  const PRINTER_STATE = { idle: "idle", running: "running", error: "error", offline: "offline", searching: "searching" };
+
+  const PRINTER_TEXT = {
+    unknown: "Impressora",
+    running: "Escaneando…",
+    searching: "Procurando impressora…",
+    choose: "Escolher impressora",
+    none: "Nenhuma impressora",
+  };
+
+  const PRINTER_SUFFIX = {
+    idle: "pronta",
+    error: "precisa de atenção",
+    offline: "fora da rede",
+  };
+
+  const EMPTY = { ready: "ready", none: "none", choose: "choose" };
+
+  const PANEL_TEXT = {
+    scanLocked: "Aguarde o scan terminar para trocar de impressora.",
+    searching: "Procurando impressoras…",
+    none: "Nenhuma impressora encontrada na rede.",
+    searchButton: "Procurar de novo",
+    searchingButton: "Procurando…",
+    emptyHost: "Digite o endereço IP da impressora.",
+    networkError: "Sem conexão com o servidor do scanner. Confira a rede e tente de novo.",
+    selectFailed: "Não foi possível trocar de impressora.",
+    addFailed: "Não foi possível adicionar a impressora.",
+    added: "Impressora adicionada.",
+  };
+
+  // Shown in the panel until the first GET /api/printers answers.
+  const PRINTERS_UNKNOWN = { selected: null, pinned_by_config: false, searching: true, printers: [] };
+
+  const elements = {
+    printer: document.getElementById("printer"),
+    printerText: document.getElementById("printer-text"),
+    panel: document.getElementById("printer-panel"),
+    panelClose: document.getElementById("panel-close"),
+    panelPinned: document.getElementById("panel-pinned"),
+    panelHost: document.getElementById("panel-host"),
+    panelControls: document.getElementById("panel-controls"),
+    panelStatus: document.getElementById("panel-status"),
+    panelNotice: document.getElementById("panel-notice"),
+    printerList: document.getElementById("printer-list"),
+    refreshButton: document.getElementById("refresh-button"),
+    addIpForm: document.getElementById("add-ip-form"),
+    ipInput: document.getElementById("ip-input"),
+    addIpButton: document.getElementById("add-ip-button"),
+    openPanelButtons: document.querySelectorAll("[data-open-printer-panel]"),
+    frame: document.getElementById("frame"),
+    frameNumber: document.getElementById("frame-number"),
+    frameMeta: document.getElementById("frame-meta"),
+    frameLink: document.getElementById("frame-link"),
+    frameEmpty: document.getElementById("frame-empty"),
+    frameNoPrinter: document.getElementById("frame-no-printer"),
+    frameChoose: document.getElementById("frame-choose"),
+    frameProgress: document.getElementById("frame-progress"),
+    frameError: document.getElementById("frame-error"),
+    frameCircle: document.getElementById("frame-circle"),
+    progressStage: document.getElementById("progress-stage"),
+    progressDetail: document.getElementById("progress-detail"),
+    progressBytes: document.getElementById("progress-bytes"),
+    progressbar: document.getElementById("progressbar"),
+    scanHead: document.getElementById("scan-head"),
+    frameLive: document.getElementById("frame-live"),
+    errorTitle: document.getElementById("error-title"),
+    errorHint: document.getElementById("error-hint"),
+    retryButton: document.getElementById("retry-button"),
+    result: document.getElementById("result"),
+    resultTitle: document.getElementById("result-title"),
+    resultMeta: document.getElementById("result-meta"),
+    shareButton: document.getElementById("share-button"),
+    shareHint: document.getElementById("share-hint"),
+    downloadLink: document.getElementById("download-link"),
+    openLink: document.getElementById("open-link"),
+    deleteButton: document.getElementById("delete-button"),
+    strip: document.getElementById("strip"),
+    sheetEmpty: document.getElementById("sheet-empty"),
+    selectButton: document.getElementById("select-button"),
+    selectLine: document.getElementById("select-line"),
+    selectNumber: document.getElementById("select-number"),
+    selectWord: document.getElementById("select-word"),
+    selectAllButton: document.getElementById("select-all-button"),
+    selectBar: document.getElementById("select-bar"),
+    selectLimit: document.getElementById("select-limit"),
+    downloadPdf: document.getElementById("download-pdf"),
+    downloadZip: document.getElementById("download-zip"),
+    form: document.getElementById("scan-form"),
+    quality: document.getElementById("quality"),
+    color: document.getElementById("color"),
+    qualityHint: document.getElementById("quality-hint"),
+    scanButton: document.getElementById("scan-button"),
+    formNotice: document.getElementById("form-notice"),
+    undo: document.getElementById("undo"),
+    undoText: document.getElementById("undo-text"),
+    undoButton: document.getElementById("undo-button"),
+    announcer: document.getElementById("announcer"),
+  };
+
+  const app = {
+    scans: [],
+    selectedId: null,
+    job: null,
+    seenRunningIds: new Set(),
+    dismissedErrorId: null,
+    pendingDelete: null,
+    shareFiles: new Map(),
+    liveScanId: null,
+    printers: null,
+    printerPending: false,
+    printerPollTimer: null,
+    printerListSignature: null,
+    panelOpener: null,
+    selection: { active: false, ids: new Set() },
+  };
+
+  // ---------- formatting ----------
+
+  function scanLabel(scan) {
+    if (scan.number !== null && scan.number !== undefined) {
+      return `Nº ${scan.number}`;
+    }
+
+    return `Scan de ${formatShortDate(new Date(scan.created_at))}`;
+  }
+
+  function formatShortDate(date) {
+    return date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+  }
+
+  function formatMegabytes(bytes) {
+    const megabytes = bytes / BYTES_PER_MB;
+    return `${megabytes.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;
+  }
+
+  function formatWhen(isoDate) {
+    const date = new Date(isoDate);
+    const elapsed = Date.now() - date.getTime();
+
+    if (elapsed < MINUTE_MS) {
+      return "agora";
+    }
+
+    if (elapsed < HOUR_MS) {
+      return `há ${Math.floor(elapsed / MINUTE_MS)} min`;
+    }
+
+    if (elapsed < DAY_MS && isSameDay(date, new Date())) {
+      return `há ${Math.floor(elapsed / HOUR_MS)} h`;
+    }
+
+    if (isYesterday(date)) {
+      return "ontem";
+    }
+
+    return formatShortDate(date);
+  }
+
+  function isSameDay(first, second) {
+    return first.toDateString() === second.toDateString();
+  }
+
+  function isYesterday(date) {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    return isSameDay(date, yesterday);
+  }
+
+  function describeScan(scan) {
+    return `${QUALITY_NAME[scan.dpi]} · ${COLOR_NAME[scan.color]} · ${formatMegabytes(scan.size_bytes)} · ${formatWhen(scan.created_at)}`;
+  }
+
+  function announce(message) {
+    elements.announcer.textContent = message;
+  }
+
+  // ---------- data ----------
+
+  async function fetchScans() {
+    const response = await fetch(API_SCANS);
+
+    if (!response.ok) {
+      throw new Error(`lista de scans: HTTP ${response.status}`);
+    }
+
+    const payload = await response.json();
+    return payload.scans;
+  }
+
+  function visibleScans() {
+    const pendingId = app.pendingDelete?.scan.id;
+    return app.scans.filter((scan) => scan.id !== pendingId);
+  }
+
+  function newestScan() {
+    return visibleScans()[0] ?? null;
+  }
+
+  function selectedScan() {
+    return visibleScans().find((scan) => scan.id === app.selectedId) ?? newestScan();
+  }
+
+  async function refreshScans() {
+    try {
+      app.scans = await fetchScans();
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  // ---------- rendering ----------
+
+  function render() {
+    pruneSelection();
+    renderPrinter();
+    renderFrame();
+    renderResult();
+    renderStrip();
+    renderSelection();
+    renderControls();
+    renderPanel();
+  }
+
+  // Printer data changes often (polling); redraw only what depends on it.
+  function renderPrinterViews() {
+    renderPrinter();
+    renderFrame();
+    renderPanel();
+  }
+
+  function isRunning() {
+    return app.job?.state === STATE.running;
+  }
+
+  function hasFreshError() {
+    return app.job?.state === STATE.error
+      && app.seenRunningIds.has(app.job.id)
+      && app.dismissedErrorId !== app.job.id;
+  }
+
+  function renderPrinter() {
+    const state = printerState();
+    const text = printerHeaderText(state);
+    elements.printer.dataset.state = state;
+    elements.printerText.textContent = text;
+    elements.printer.setAttribute("aria-label", `Impressora: ${text}`);
+    document.title = isRunning() ? `Escaneando… · ${PAGE_TITLE}` : PAGE_TITLE;
+  }
+
+  function printerState() {
+    if (isRunning()) {
+      return PRINTER_STATE.running;
+    }
+
+    if (hasFreshError()) {
+      return PRINTER_STATE.error;
+    }
+
+    return availabilityState();
+  }
+
+  function availabilityState() {
+    if (!app.printers) {
+      return PRINTER_STATE.idle;
+    }
+
+    const printer = activePrinter();
+
+    if (!printer) {
+      return app.printers.searching ? PRINTER_STATE.searching : PRINTER_STATE.offline;
+    }
+
+    return printer.online ? PRINTER_STATE.idle : PRINTER_STATE.offline;
+  }
+
+  function printerHeaderText(state) {
+    if (state === PRINTER_STATE.running) {
+      return PRINTER_TEXT.running;
+    }
+
+    if (!app.printers) {
+      return PRINTER_TEXT.unknown;
+    }
+
+    const printer = activePrinter();
+
+    if (!printer) {
+      return missingPrinterText(app.printers);
+    }
+
+    return `${printer.name} · ${PRINTER_SUFFIX[state]}`;
+  }
+
+  function missingPrinterText(info) {
+    if (info.printers.length > 1) {
+      return PRINTER_TEXT.choose;
+    }
+
+    return info.searching ? PRINTER_TEXT.searching : PRINTER_TEXT.none;
+  }
+
+  // The printer a scan would use now: the chosen one, or the only one found
+  // (the server uses and saves it on the first scan).
+  function activePrinter() {
+    const info = app.printers;
+
+    if (!info) {
+      return null;
+    }
+
+    const selected = info.printers.find((printer) => printer.id === info.selected);
+
+    if (selected) {
+      return selected;
+    }
+
+    const canUseOnlyPrinter = info.selected === null || info.pinned_by_config;
+    return canUseOnlyPrinter && info.printers.length === 1 ? info.printers[0] : null;
+  }
+
+  function emptyVariant() {
+    const info = app.printers;
+
+    if (!info || activePrinter()) {
+      return EMPTY.ready;
+    }
+
+    if (info.printers.length > 1) {
+      return EMPTY.choose;
+    }
+
+    return info.searching ? EMPTY.ready : EMPTY.none;
+  }
+
+  function frameState() {
+    if (isRunning()) {
+      return STATE.running;
+    }
+
+    if (hasFreshError()) {
+      return STATE.error;
+    }
+
+    return selectedScan() ? STATE.done : "empty";
+  }
+
+  function renderFrame() {
+    const state = frameState();
+    elements.frame.dataset.state = state;
+    const variant = state === "empty" ? emptyVariant() : null;
+    elements.frameEmpty.hidden = variant !== EMPTY.ready;
+    elements.frameNoPrinter.hidden = variant !== EMPTY.none;
+    elements.frameChoose.hidden = variant !== EMPTY.choose;
+    elements.frameProgress.hidden = state !== STATE.running;
+    elements.frameError.hidden = state !== STATE.error;
+    elements.frameLink.hidden = state !== STATE.done;
+    elements.scanHead.hidden = !(state === STATE.running && app.job.stage === STAGE.scanning);
+    renderLiveImage(state);
+
+    if (state === STATE.running) {
+      renderProgress();
+      return;
+    }
+
+    if (state === STATE.error) {
+      renderError();
+      return;
+    }
+
+    if (state === STATE.done) {
+      renderFrameImage(selectedScan());
+      return;
+    }
+
+    renderEmptyFrame();
+  }
+
+  function isReceivingImage(state) {
+    return state === STATE.running && app.job.stage === STAGE.receiving && app.job.bytes_received > 0;
+  }
+
+  // While the image arrives, the frame shows it growing from the top; the
+  // stream is dropped (and the request aborted) as soon as the scan ends.
+  function renderLiveImage(state) {
+    const receiving = isReceivingImage(state);
+    elements.frame.toggleAttribute("data-live", receiving);
+    elements.frameLive.hidden = !receiving;
+
+    if (!receiving) {
+      clearLiveImage(state);
+      return;
+    }
+
+    if (app.liveScanId === app.job.id) {
+      return;
+    }
+
+    app.liveScanId = app.job.id;
+    const image = document.createElement("img");
+    image.alt = `Nº ${app.job.number ?? nextNumber()} chegando da impressora`;
+    image.src = `${API_LIVE_IMAGE}?id=${encodeURIComponent(app.job.id)}`;
+    elements.frameLive.replaceChildren(image);
+  }
+
+  function clearLiveImage(state) {
+    if (state === STATE.running || app.liveScanId === null) {
+      return;
+    }
+
+    app.liveScanId = null;
+    elements.frameLive.replaceChildren();
+  }
+
+  function nextNumber() {
+    const numbers = visibleScans().map((scan) => scan.number ?? 0);
+    return Math.max(0, ...numbers) + 1;
+  }
+
+  function renderEmptyFrame() {
+    elements.frameNumber.textContent = `Nº ${nextNumber()}`;
+    elements.frameMeta.textContent = "A4";
+    elements.frameCircle.toggleAttribute("hidden", true);
+  }
+
+  function renderProgress() {
+    const job = app.job;
+    const stageText = progressStageText(job);
+    const receiving = job.stage === STAGE.receiving && job.bytes_received > 0;
+
+    elements.frameNumber.textContent = `Nº ${job.number ?? nextNumber()}`;
+    elements.frameMeta.textContent = `${job.dpi} DPI`;
+    elements.frameCircle.toggleAttribute("hidden", true);
+    elements.progressStage.textContent = stageText;
+    elements.progressDetail.textContent = `${QUALITY_NAME[job.dpi]} · ${COLOR_NAME[job.color]} · leva ${QUALITY_DURATION[job.dpi]}`;
+    elements.progressBytes.hidden = !receiving;
+    elements.progressBytes.textContent = receiving ? formatMegabytes(job.bytes_received) : "";
+    elements.progressbar.setAttribute("aria-valuetext", stageText);
+  }
+
+  function progressStageText(job) {
+    const knownText = STAGE_TEXT[job.stage];
+
+    if (knownText && job.stage !== STAGE.connecting) {
+      return knownText;
+    }
+
+    return job.printer_name ? `Conectando à ${job.printer_name}…` : STAGE_TEXT.connecting;
+  }
+
+  function errorTitle(job) {
+    const code = job.error_code ?? "failed";
+
+    if (code === "unreachable" && job.printer_name) {
+      return `${job.printer_name} não respondeu`;
+    }
+
+    return ERROR_TITLE[code] ?? ERROR_TITLE.failed;
+  }
+
+  function errorHint(job) {
+    return ERROR_HINT[job.error_code ?? "failed"] ?? ERROR_HINT.failed;
+  }
+
+  function renderError() {
+    elements.frameNumber.textContent = `Nº ${app.job.number ?? nextNumber()}`;
+    elements.frameMeta.textContent = "NÃO ESCANEADO";
+    elements.frameCircle.toggleAttribute("hidden", true);
+    elements.errorTitle.textContent = errorTitle(app.job);
+    elements.errorHint.textContent = errorHint(app.job);
+  }
+
+  function renderFrameImage(scan) {
+    const isNewest = scan.id === newestScan()?.id;
+
+    elements.frameNumber.textContent = scanLabel(scan);
+    elements.frameMeta.textContent = `${scan.dpi} DPI`;
+    elements.frameLink.href = scan.image_url;
+    elements.frameLink.setAttribute("aria-label", `Abrir ${scanLabel(scan)} em tamanho real`);
+
+    const image = frameImage();
+
+    if (image.getAttribute("src") !== scan.image_url) {
+      image.src = scan.image_url;
+    }
+
+    image.alt = `${scanLabel(scan)}, documento escaneado`;
+    elements.frameCircle.toggleAttribute("hidden", !isNewest);
+  }
+
+  function frameImage() {
+    const existing = elements.frameLink.querySelector("img");
+
+    if (existing) {
+      return existing;
+    }
+
+    const image = document.createElement("img");
+    image.className = "frame__image";
+    image.decoding = "async";
+    elements.frameLink.append(image);
+    return image;
+  }
+
+  function renderResult() {
+    const scan = selectedScan();
+    const showResult = Boolean(scan) && frameState() === STATE.done;
+    elements.result.hidden = !showResult;
+
+    if (!showResult) {
+      return;
+    }
+
+    const label = scanLabel(scan);
+    elements.resultTitle.textContent = label;
+    elements.resultMeta.textContent = describeScan(scan);
+    elements.downloadLink.href = scan.download_url;
+    elements.downloadLink.setAttribute("aria-label", `Baixar ${label}`);
+    elements.shareButton.setAttribute("aria-label", `Compartilhar ${label}`);
+    elements.openLink.href = scan.image_url;
+    elements.deleteButton.textContent = `Apagar ${label}`;
+    prepareShareFile(scan);
+  }
+
+  function renderStrip() {
+    const scans = visibleScans();
+    const selected = selectedScan();
+    elements.sheetEmpty.hidden = scans.length > 0;
+    elements.strip.replaceChildren(...scans.map((scan) => buildContact(scan, scan.id === selected?.id)));
+  }
+
+  function buildContact(scan, isSelected) {
+    const item = document.createElement("li");
+    item.className = "strip__item";
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "contact";
+    button.dataset.scanId = scan.id;
+    applyContactMode(button, isSelected);
+    button.setAttribute("aria-label", `${scanLabel(scan)}, ${describeScan(scan)}`);
+    button.addEventListener("click", () => handleContactClick(scan.id));
+
+    const frame = document.createElement("span");
+    frame.className = "contact__frame";
+
+    const edge = document.createElement("span");
+    edge.className = "contact__edge num";
+    edge.textContent = scan.number ?? "—";
+
+    const image = document.createElement("img");
+    image.className = "contact__image";
+    image.src = scan.image_url;
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+
+    const when = document.createElement("span");
+    when.className = "contact__when";
+    when.textContent = formatWhen(scan.created_at);
+
+    frame.append(edge, image, buildContactCheck());
+    button.append(frame, when);
+    item.append(button);
+    return item;
+  }
+
+  function buildContactCheck() {
+    const check = document.createElement("span");
+    check.className = "contact__check";
+    check.setAttribute("aria-hidden", "true");
+    check.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+    return check;
+  }
+
+  // In selection mode a contact is a toggle; otherwise it marks the scan in focus.
+  function applyContactMode(button, isCurrent) {
+    if (isSelecting()) {
+      button.removeAttribute("aria-current");
+      button.setAttribute("aria-pressed", String(app.selection.ids.has(button.dataset.scanId)));
+      return;
+    }
+
+    button.removeAttribute("aria-pressed");
+    button.setAttribute("aria-current", String(isCurrent));
+  }
+
+  function handleContactClick(scanId) {
+    if (isSelecting()) {
+      toggleScanSelection(scanId);
+      return;
+    }
+
+    selectScan(scanId);
+  }
+
+  // ---------- selection and bulk download ----------
+
+  function isSelecting() {
+    return app.selection.active;
+  }
+
+  // Ids in the order of the strip, so the download follows what the person sees.
+  function selectedIdsInStripOrder() {
+    return visibleScans()
+      .map((scan) => scan.id)
+      .filter((id) => app.selection.ids.has(id));
+  }
+
+  // A deleted scan (pending undo included) leaves the selection; no scans left ends the mode.
+  function pruneSelection() {
+    const visibleIds = new Set(visibleScans().map((scan) => scan.id));
+
+    for (const id of app.selection.ids) {
+      if (!visibleIds.has(id)) {
+        app.selection.ids.delete(id);
+      }
+    }
+
+    if (visibleIds.size === 0) {
+      app.selection.active = false;
+    }
+  }
+
+  function toggleScanSelection(scanId) {
+    const { ids } = app.selection;
+
+    if (ids.has(scanId)) {
+      ids.delete(scanId);
+    } else {
+      ids.add(scanId);
+    }
+
+    renderSelection();
+  }
+
+  function toggleSelectionMode() {
+    app.selection.active = !isSelecting();
+    app.selection.ids.clear();
+    renderSelection();
+    announce(isSelecting() ? "Modo de seleção. Toque nos scans para escolher." : "Seleção cancelada.");
+  }
+
+  function toggleSelectAll() {
+    const scans = visibleScans();
+    const allSelected = app.selection.ids.size === scans.length;
+
+    app.selection.ids.clear();
+
+    if (!allSelected) {
+      scans.forEach((scan) => app.selection.ids.add(scan.id));
+    }
+
+    renderSelection();
+  }
+
+  function renderSelection() {
+    const selectedIds = selectedIdsInStripOrder();
+    const totalScans = visibleScans().length;
+
+    elements.selectButton.hidden = totalScans === 0;
+    elements.selectButton.textContent = isSelecting() ? "Cancelar" : "Selecionar";
+    elements.selectLine.hidden = !isSelecting();
+    elements.selectBar.hidden = !isSelecting();
+    elements.form.hidden = isSelecting();
+
+    renderSelectionCount(selectedIds.length, totalScans);
+    renderBundleLink(elements.downloadPdf, "pdf", selectedIds);
+    renderBundleLink(elements.downloadZip, "zip", selectedIds);
+    elements.selectLimit.textContent = `Escolha no máximo ${MAX_BUNDLE_SCANS} scans por vez`;
+    elements.selectLimit.hidden = selectedIds.length <= MAX_BUNDLE_SCANS;
+
+    const currentId = selectedScan()?.id;
+
+    for (const button of elements.strip.querySelectorAll(".contact")) {
+      applyContactMode(button, button.dataset.scanId === currentId);
+    }
+  }
+
+  function renderSelectionCount(selectedCount, totalScans) {
+    const allSelected = totalScans > 0 && selectedCount === totalScans;
+
+    elements.selectNumber.textContent = selectedCount;
+    elements.selectWord.textContent = selectedCount === 1 ? "selecionado" : "selecionados";
+    elements.selectAllButton.textContent = allSelected ? "Limpar" : "Selecionar todos";
+  }
+
+  function bundleLabel(format, count) {
+    const formatName = BUNDLE_FORMAT_NAME[format];
+
+    if (count === 0) {
+      return `Baixar em ${formatName}: selecione ao menos um scan`;
+    }
+
+    if (count > MAX_BUNDLE_SCANS) {
+      return `Baixar em ${formatName}: escolha no máximo ${MAX_BUNDLE_SCANS} scans`;
+    }
+
+    return `Baixar ${count} ${count === 1 ? "scan" : "scans"} em ${formatName}`;
+  }
+
+  // The commas separate the ids on purpose; the server splits on them.
+  function bundleUrl(format, ids) {
+    return `${API_BUNDLE}.${format}?ids=${ids.map(encodeURIComponent).join(",")}`;
+  }
+
+  // A link cannot be disabled: without href it is inert, and aria-disabled says so.
+  function renderBundleLink(link, format, ids) {
+    const canDownload = ids.length > 0 && ids.length <= MAX_BUNDLE_SCANS;
+
+    link.setAttribute("aria-label", bundleLabel(format, ids.length));
+
+    if (!canDownload) {
+      link.removeAttribute("href");
+      link.removeAttribute("download");
+      link.setAttribute("role", "link");
+      link.setAttribute("aria-disabled", "true");
+      return;
+    }
+
+    link.href = bundleUrl(format, ids);
+    link.download = "";
+    link.removeAttribute("role");
+    link.removeAttribute("aria-disabled");
+  }
+
+  function renderControls() {
+    const running = isRunning();
+    elements.quality.disabled = running;
+    elements.color.disabled = running;
+    elements.scanButton.disabled = running;
+    elements.scanButton.textContent = running ? "Escaneando…" : "Escanear";
+    elements.qualityHint.textContent = running
+      ? "A impressora faz um scan por vez. Aguarde este terminar."
+      : QUALITY_HINT[selectedDpi()];
+  }
+
+  function selectedDpi() {
+    return Number(new FormData(elements.form).get("dpi"));
+  }
+
+  function selectScan(scanId) {
+    app.selectedId = scanId;
+    app.dismissedErrorId = app.job?.state === STATE.error ? app.job.id : app.dismissedErrorId;
+    render();
+    elements.resultTitle.focus({ preventScroll: true });
+    elements.frame.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function drawCircle() {
+    const circle = elements.frameCircle;
+    circle.classList.remove("is-drawing");
+    void circle.getBoundingClientRect();
+    circle.classList.add("is-drawing");
+  }
+
+  // ---------- scanning ----------
+
+  async function startScan() {
+    hideNotice();
+    const form = new FormData(elements.form);
+    const settings = { dpi: Number(form.get("dpi")), color: form.get("color") };
+
+    elements.scanButton.disabled = true;
+
+    try {
+      const response = await sendJson(API_SCANS, "POST", settings);
+
+      if (response.status === HTTP_CONFLICT) {
+        await handleScanConflict(response);
+        return;
+      }
+
+      if (!response.ok) {
+        showNotice(`Não foi possível começar o scan (HTTP ${response.status}).`);
+        return;
+      }
+
+      const { id } = await response.json();
+      app.seenRunningIds.add(id);
+      refreshPrinters();
+    } catch (error) {
+      console.error(error);
+      showNotice(PANEL_TEXT.networkError);
+    } finally {
+      renderControls();
+    }
+  }
+
+  async function handleScanConflict(response) {
+    const body = await readJsonOrEmpty(response);
+
+    if (body.code === NO_PRINTER_CODE) {
+      showNotice("Escolha uma impressora para escanear.");
+      openPrinterPanel();
+      return;
+    }
+
+    showNotice("Já existe um scan em andamento. Aguarde ele terminar.");
+  }
+
+  function sendJson(url, method, payload) {
+    return fetch(url, { method, headers: JSON_HEADERS, body: JSON.stringify(payload) });
+  }
+
+  async function readJsonOrEmpty(response) {
+    try {
+      return await response.json();
+    } catch (error) {
+      console.error(error);
+      return {};
+    }
+  }
+
+  async function readDetail(response, fallback) {
+    const body = await readJsonOrEmpty(response);
+    return typeof body.detail === "string" ? body.detail : fallback;
+  }
+
+  function showNotice(message) {
+    elements.formNotice.textContent = message;
+    elements.formNotice.hidden = false;
+  }
+
+  function hideNotice() {
+    elements.formNotice.hidden = true;
+  }
+
+  async function handleSnapshot(snapshot) {
+    const previous = app.job;
+    app.job = snapshot;
+    refreshPrintersAfterScan(previous);
+
+    if (snapshot.state === STATE.running) {
+      app.seenRunningIds.add(snapshot.id);
+    }
+
+    const finishedNow = snapshot.state === STATE.done
+      && previous?.state === STATE.running
+      && previous.id === snapshot.id;
+
+    if (finishedNow) {
+      await showFinishedScan(snapshot);
+      return;
+    }
+
+    if (snapshot.state === STATE.error && previous?.state === STATE.running) {
+      announce(`${errorTitle(snapshot)}. ${errorHint(snapshot)}`);
+    }
+
+    render();
+  }
+
+  // A scan may have auto-selected the only printer or updated its address.
+  function refreshPrintersAfterScan(previous) {
+    if (previous?.state === STATE.running && !isRunning()) {
+      refreshPrinters();
+    }
+  }
+
+  async function showFinishedScan(snapshot) {
+    await refreshScans();
+    app.selectedId = snapshot.id;
+    render();
+    drawCircle();
+
+    const scan = selectedScan();
+    announce(`${scanLabel(scan)} pronto e salvo no histórico.`);
+    elements.resultTitle.focus({ preventScroll: true });
+    elements.frame.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function connectEvents() {
+    const source = new EventSource(API_EVENTS);
+    source.addEventListener("message", (event) => handleSnapshot(JSON.parse(event.data)));
+  }
+
+  // ---------- share ----------
+
+  function canShareFiles() {
+    return window.isSecureContext && typeof navigator.canShare === "function";
+  }
+
+  async function prepareShareFile(scan) {
+    if (!canShareFiles() || app.shareFiles.has(scan.id)) {
+      return;
+    }
+
+    try {
+      const blob = await (await fetch(scan.image_url)).blob();
+      app.shareFiles.set(scan.id, new File([blob], `${scan.id}.jpg`, { type: "image/jpeg" }));
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  async function shareSelected() {
+    const scan = selectedScan();
+    const file = app.shareFiles.get(scan.id);
+
+    if (!file || !navigator.canShare({ files: [file] })) {
+      elements.shareHint.hidden = false;
+      window.open(scan.image_url, "_blank", "noopener");
+      return;
+    }
+
+    try {
+      await navigator.share({ files: [file], title: scanLabel(scan) });
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        console.error(error);
+        elements.shareHint.hidden = false;
+      }
+    }
+  }
+
+  // ---------- delete with undo ----------
+
+  function requestDelete() {
+    const scan = selectedScan();
+    commitPendingDelete();
+
+    const timer = window.setTimeout(commitPendingDelete, DELETE_UNDO_MS);
+    app.pendingDelete = { scan, timer };
+    app.selectedId = null;
+
+    elements.undoText.textContent = `${scanLabel(scan)} apagado`;
+    elements.undo.hidden = false;
+    render();
+    elements.undoButton.focus();
+  }
+
+  function undoDelete() {
+    const pending = app.pendingDelete;
+
+    if (!pending) {
+      return;
+    }
+
+    window.clearTimeout(pending.timer);
+    app.pendingDelete = null;
+    app.selectedId = pending.scan.id;
+    elements.undo.hidden = true;
+    render();
+    elements.resultTitle.focus({ preventScroll: true });
+  }
+
+  function commitPendingDelete() {
+    const pending = app.pendingDelete;
+
+    if (!pending) {
+      return;
+    }
+
+    window.clearTimeout(pending.timer);
+    app.pendingDelete = null;
+    elements.undo.hidden = true;
+    app.scans = app.scans.filter((scan) => scan.id !== pending.scan.id);
+    app.shareFiles.delete(pending.scan.id);
+    fetch(`${API_SCANS}/${encodeURIComponent(pending.scan.id)}`, { method: "DELETE", keepalive: true })
+      .catch((error) => console.error(error));
+    render();
+  }
+
+  // ---------- printers ----------
+
+  async function fetchPrinters() {
+    const response = await fetch(API_PRINTERS);
+
+    if (!response.ok) {
+      throw new Error(`lista de impressoras: HTTP ${response.status}`);
+    }
+
+    return response.json();
+  }
+
+  async function refreshPrinters() {
+    try {
+      applyPrinters(await fetchPrinters());
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  function applyPrinters(info) {
+    app.printers = info;
+    renderPrinterViews();
+    syncPrinterPolling();
+  }
+
+  function isPanelOpen() {
+    return elements.panel.open;
+  }
+
+  // Poll while the printer search runs, and while the panel is open.
+  function syncPrinterPolling() {
+    const shouldPoll = isPanelOpen() || Boolean(app.printers?.searching);
+    const isPolling = app.printerPollTimer !== null;
+
+    if (shouldPoll && !isPolling) {
+      app.printerPollTimer = window.setInterval(refreshPrinters, PRINTER_POLL_MS);
+      return;
+    }
+
+    if (!shouldPoll && isPolling) {
+      window.clearInterval(app.printerPollTimer);
+      app.printerPollTimer = null;
+    }
+  }
+
+  function isPanelLocked() {
+    return isRunning() || app.printerPending;
+  }
+
+  function printerDetails(printer) {
+    const details = [printer.host];
+
+    if (printer.manual) {
+      details.push("adicionada por IP");
+    }
+
+    if (!printer.online) {
+      details.push("fora da rede");
+    } else if (!printer.manual) {
+      details.push("na rede agora");
+    }
+
+    if (!printer.tested) {
+      details.push("modelo não testado");
+    }
+
+    return details.join(" · ");
+  }
+
+  function buildPrinterOption(printer) {
+    const label = document.createElement("label");
+    label.className = "printer-option";
+
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "printer";
+    radio.value = printer.id;
+
+    const text = document.createElement("span");
+
+    const name = document.createElement("span");
+    name.className = "printer-option__name";
+    name.textContent = printer.name;
+
+    const details = document.createElement("span");
+    details.className = "printer-option__details";
+    details.textContent = printerDetails(printer);
+
+    text.append(name, details);
+    label.append(radio, text);
+    return label;
+  }
+
+  function printerRadios() {
+    return [...elements.printerList.querySelectorAll("input")];
+  }
+
+  // Rebuild the rows only when the printers changed, so keyboard focus survives polling.
+  function renderPrinterList(info, locked) {
+    const signature = JSON.stringify(info.printers);
+
+    if (signature !== app.printerListSignature) {
+      app.printerListSignature = signature;
+      rebuildPrinterList(info.printers);
+    }
+
+    const checkedId = activePrinter()?.id ?? null;
+
+    for (const radio of printerRadios()) {
+      radio.checked = radio.value === checkedId;
+      radio.disabled = locked;
+    }
+  }
+
+  function rebuildPrinterList(printers) {
+    const focusedId = elements.printerList.querySelector("input:focus")?.value;
+
+    elements.printerList.querySelectorAll(".printer-option").forEach((option) => option.remove());
+    elements.printerList.append(...printers.map(buildPrinterOption));
+    printerRadios().find((radio) => radio.value === focusedId)?.focus();
+  }
+
+  function panelStatusText(info) {
+    if (isRunning()) {
+      return PANEL_TEXT.scanLocked;
+    }
+
+    if (info.searching) {
+      return PANEL_TEXT.searching;
+    }
+
+    return info.printers.length === 0 ? PANEL_TEXT.none : "";
+  }
+
+  function renderPanel() {
+    if (!isPanelOpen()) {
+      return;
+    }
+
+    const info = app.printers ?? PRINTERS_UNKNOWN;
+    const locked = isPanelLocked();
+    const statusText = panelStatusText(info);
+
+    elements.panelPinned.hidden = !info.pinned_by_config;
+    elements.panelControls.hidden = info.pinned_by_config;
+    elements.panelHost.textContent = activePrinter()?.host ?? "";
+    elements.panelStatus.textContent = statusText;
+    elements.panelStatus.hidden = statusText === "";
+    elements.refreshButton.disabled = info.searching;
+    elements.refreshButton.textContent = info.searching ? PANEL_TEXT.searchingButton : PANEL_TEXT.searchButton;
+    elements.ipInput.disabled = locked;
+    elements.addIpButton.disabled = locked;
+    renderPrinterList(info, locked);
+  }
+
+  function showPanelNotice(message) {
+    elements.panelNotice.textContent = message;
+    elements.panelNotice.hidden = false;
+  }
+
+  function hidePanelNotice() {
+    elements.panelNotice.hidden = true;
+  }
+
+  // On desktop the panel hangs under the status button; phones ignore these.
+  function positionPanel() {
+    const rect = elements.printer.getBoundingClientRect();
+    const top = Math.max(rect.bottom + PANEL_GAP_PX, PANEL_EDGE_PX);
+    const right = Math.max(document.documentElement.clientWidth - rect.right, PANEL_EDGE_PX);
+
+    elements.panel.style.setProperty("--panel-top", `${Math.round(top)}px`);
+    elements.panel.style.setProperty("--panel-right", `${Math.round(right)}px`);
+  }
+
+  function focusPanelStart() {
+    const radio = elements.printerList.querySelector("input:checked:not(:disabled)")
+      ?? elements.printerList.querySelector("input:not(:disabled)");
+
+    radio?.focus();
+  }
+
+  function openPrinterPanel() {
+    if (isPanelOpen()) {
+      return;
+    }
+
+    app.panelOpener = document.activeElement;
+    hidePanelNotice();
+    positionPanel();
+    elements.panel.showModal();
+    elements.printer.setAttribute("aria-expanded", "true");
+    renderPanel();
+    focusPanelStart();
+    refreshPrinters();
+    syncPrinterPolling();
+  }
+
+  function handlePanelClosed() {
+    elements.printer.setAttribute("aria-expanded", "false");
+    syncPrinterPolling();
+
+    const opener = app.panelOpener?.isConnected ? app.panelOpener : elements.printer;
+    app.panelOpener = null;
+    opener.focus();
+  }
+
+  function closeOnBackdropClick(event) {
+    if (event.target === elements.panel) {
+      elements.panel.close();
+    }
+  }
+
+  async function submitPrinterChange(send, fallbackMessage) {
+    hidePanelNotice();
+    app.printerPending = true;
+    renderPanel();
+
+    try {
+      const response = await send();
+
+      if (!response.ok) {
+        showPanelNotice(await readDetail(response, fallbackMessage));
+        return false;
+      }
+
+      applyPrinters(await response.json());
+      return true;
+    } catch (error) {
+      console.error(error);
+      showPanelNotice(PANEL_TEXT.networkError);
+      return false;
+    } finally {
+      app.printerPending = false;
+      renderPanel();
+    }
+  }
+
+  function selectPrinter(printerId) {
+    return submitPrinterChange(
+      () => sendJson(API_PRINTER_SELECTED, "PUT", { id: printerId }),
+      PANEL_TEXT.selectFailed,
+    );
+  }
+
+  async function addPrinterByHost(host) {
+    const added = await submitPrinterChange(
+      () => sendJson(API_PRINTERS, "POST", { host }),
+      PANEL_TEXT.addFailed,
+    );
+
+    if (added) {
+      elements.ipInput.value = "";
+      announce(PANEL_TEXT.added);
+    }
+  }
+
+  function handleAddIpSubmit(event) {
+    event.preventDefault();
+    const host = elements.ipInput.value.trim();
+
+    if (host === "") {
+      showPanelNotice(PANEL_TEXT.emptyHost);
+      elements.ipInput.focus();
+      return;
+    }
+
+    addPrinterByHost(host);
+  }
+
+  function handlePrinterChange(event) {
+    if (event.target.matches("input[type=radio]")) {
+      selectPrinter(event.target.value);
+    }
+  }
+
+  async function requestPrinterSearch() {
+    hidePanelNotice();
+
+    try {
+      const response = await fetch(API_PRINTERS_REFRESH, { method: "POST" });
+
+      if (!response.ok) {
+        throw new Error(`procurar impressoras: HTTP ${response.status}`);
+      }
+
+      await refreshPrinters();
+    } catch (error) {
+      console.error(error);
+      showPanelNotice(PANEL_TEXT.networkError);
+    }
+  }
+
+  // ---------- wiring ----------
+
+  elements.form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    startScan();
+  });
+
+  elements.printer.addEventListener("click", openPrinterPanel);
+  elements.openPanelButtons.forEach((button) => button.addEventListener("click", openPrinterPanel));
+  elements.panelClose.addEventListener("click", () => elements.panel.close());
+  elements.panel.addEventListener("click", closeOnBackdropClick);
+  elements.panel.addEventListener("close", handlePanelClosed);
+  elements.printerList.addEventListener("change", handlePrinterChange);
+  elements.refreshButton.addEventListener("click", requestPrinterSearch);
+  elements.addIpForm.addEventListener("submit", handleAddIpSubmit);
+  window.addEventListener("resize", positionPanel);
+
+  elements.quality.addEventListener("change", renderControls);
+  elements.retryButton.addEventListener("click", startScan);
+  elements.shareButton.addEventListener("click", shareSelected);
+  elements.deleteButton.addEventListener("click", requestDelete);
+  elements.undoButton.addEventListener("click", undoDelete);
+  elements.selectButton.addEventListener("click", toggleSelectionMode);
+  elements.selectAllButton.addEventListener("click", toggleSelectAll);
+
+  // The sticky controls (the scan form, or the download bar in selection mode)
+  // change height (hint line, text size); the frame size and the undo bar read
+  // it from --controls-height.
+  function publishControlsHeight() {
+    const activeControls = isSelecting() ? elements.selectBar : elements.form;
+    const height = Math.ceil(activeControls.getBoundingClientRect().height);
+
+    if (height > 0) {
+      document.documentElement.style.setProperty("--controls-height", `${height}px`);
+    }
+  }
+
+  const controlsObserver = new ResizeObserver(publishControlsHeight);
+  controlsObserver.observe(elements.form);
+  controlsObserver.observe(elements.selectBar);
+  window.addEventListener("pagehide", commitPendingDelete);
+
+  async function init() {
+    await Promise.all([refreshScans(), refreshPrinters()]);
+    render();
+    connectEvents();
+  }
+
+  init();
+</script>
+</body>
+</html>

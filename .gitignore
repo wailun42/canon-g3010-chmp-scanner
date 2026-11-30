@@ -4,3 +4,9 @@ __pycache__/
 *.png
 *.pdf
 .DS_Store
+scans/
+.venv/
+.pytest_cache/
+.ruff_cache/
+chmp-printer.json
+!docs/*.png
